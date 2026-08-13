@@ -36,3 +36,4 @@ installer/build/
 installer/temp/
 Thumbs.db
 installer/buildPaths.bat
+build-qt/

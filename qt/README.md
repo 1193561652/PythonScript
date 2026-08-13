@@ -1,0 +1,12 @@
+# PythonScript Qt port
+
+The `v2.0.0` menu manager, script-directory and console structure remains the design
+reference. The Qt port uses a configurable platform Python executable and a small
+document bridge instead of embedding the Windows Python 2 build. Scripts are exposed
+as dynamic commands and receive `editor` and `notepad` compatibility objects.
+
+The module is `PythonScript-qt`; legacy ABI exports intentionally register no commands.
+
+The state bridge covers text, selection, byte positions, lines, basic search,
+insert/delete, and deferred `notepad.open/new/save` requests. The external runtime
+keeps the plugin cross-platform but is not the original embedded Python 2 runtime.
