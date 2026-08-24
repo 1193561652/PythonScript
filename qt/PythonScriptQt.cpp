@@ -1,3 +1,11 @@
+/*
+ * PythonScript-qt, an independent Qt port by Jiang Liwei.
+ * Qt port Copyright (C) 2026 Jiang Liwei.
+ * Port: https://github.com/1193561652/PythonScript/tree/qt-port
+ * Original: https://github.com/bruderstein/PythonScript
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
 #include "PluginInterface.h"
 #include <QApplication>
 #include <QDialog>
@@ -157,7 +165,7 @@ void runFile(const QString& script)
 void newScript(void*){QDir().mkpath(scriptsPath);QString path=QFileDialog::getSaveFileName(window(),QStringLiteral("New Python Script"),scriptsPath+QStringLiteral("/new_script.py"),QStringLiteral("Python (*.py)"));if(path.isEmpty())return;QFile f(path);if(f.open(QIODevice::WriteOnly|QIODevice::Text))f.write("# PythonScript-qt\ntext = editor.getText()\neditor.setText(text)\n");if(host&&host->open_file){QByteArray p=path.toUtf8();host->open_file(host->host_context,p.constData());}}
 void toggle(void*){createConsole();dock->setVisible(!dock->isVisible());}void stop(void*){if(running)running->kill();}void previous(void*){runFile(previousScript);}void runDynamic(void*value){int i=int(reinterpret_cast<uintptr_t>(value));if(i>=0&&i<scripts.size())runFile(scripts[i]);}
 void configure(void*){QDialog d(window());d.setWindowTitle(QStringLiteral("PythonScript-qt Configuration"));QFormLayout l(&d);QLineEdit python(pythonExecutable),directory(scriptsPath);l.addRow(QStringLiteral("Python executable"),&python);l.addRow(QStringLiteral("Scripts directory"),&directory);QDialogButtonBox b(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);l.addRow(&b);QObject::connect(&b,&QDialogButtonBox::accepted,&d,&QDialog::accept);QObject::connect(&b,&QDialogButtonBox::rejected,&d,&QDialog::reject);if(d.exec()==QDialog::Accepted){pythonExecutable=python.text();scriptsPath=directory.text();QSettings s(configPath+QStringLiteral("/PythonScript.ini"),QSettings::IniFormat);s.setValue(QStringLiteral("Settings/PythonExecutable"),pythonExecutable);s.setValue(QStringLiteral("Settings/ScriptsDirectory"),scriptsPath);}}
-void help(void*){QMessageBox::information(window(),QStringLiteral("PythonScript-qt"),QStringLiteral("Scripts receive editor.getText(), editor.setText(), editor.appendText(), editor.replaceSel(), editor.getLength(), and notepad.getCurrentFilename()."));}void about(void*){QMessageBox::about(window(),QStringLiteral("PythonScript-qt"),QStringLiteral("Cross-platform port of PythonScript 2.0.0 using a configurable external Python runtime."));}
+void help(void*){QMessageBox::information(window(),QStringLiteral("PythonScript-qt"),QStringLiteral("Scripts receive editor.getText(), editor.setText(), editor.appendText(), editor.replaceSel(), editor.getLength(), and notepad.getCurrentFilename()."));}void about(void*){QMessageBox::about(window(),QStringLiteral("PythonScript-qt"),QStringLiteral("Independent Qt port of PythonScript 2.0.0 for Notepad++ for Qt.\nQt port: Jiang Liwei\nSource: https://github.com/1193561652/PythonScript/tree/qt-port\nOriginal: https://github.com/bruderstein/PythonScript\nLicense: GPL-2.0-or-later"));}
 void add(const char*name,NppPluginCommandProc proc,void*data=nullptr){names.append(QByteArray(name));NppPluginFuncItem item{};item.struct_size=sizeof(item);item.item_name_utf8=names.last().constData();item.command=proc;item.user_data=data;commands.append(item);}
 void buildCommands(){commands.reserve(12+scripts.size());names.reserve(12+scripts.size());add("New Script",newScript);add("Show Console",toggle);add("--",nullptr);add("Stop Script",stop);add("--",nullptr);add("Run Previous Script",previous);add("--",nullptr);for(int i=0;i<scripts.size();++i){names.append(QFileInfo(scripts[i]).completeBaseName().toUtf8());NppPluginFuncItem item{};item.struct_size=sizeof(item);item.item_name_utf8=names.last().constData();item.command=runDynamic;item.user_data=reinterpret_cast<void*>(uintptr_t(i));commands.append(item);}add("Configuration...",configure);add("--",nullptr);add("Context-Help",help);add("About",about);}
 }

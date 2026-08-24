@@ -1,4 +1,11 @@
 # Python Script plugin for Notepad++
+
+> **Qt port:** The `qt-port` branch is an independent port of PythonScript for
+> Notepad++ for Qt. Qt port author: **Jiang Liwei**. Source:
+> <https://github.com/1193561652/PythonScript/tree/qt-port>. Original:
+> <https://github.com/bruderstein/PythonScript>. License and attribution:
+> [QT_PORT_NOTICE.md](QT_PORT_NOTICE.md).
+
 see also http://npppythonscript.sourceforge.net/
 
 Build Status

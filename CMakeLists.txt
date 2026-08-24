@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
-project(PythonScriptQt LANGUAGES CXX)
+project(PythonScriptQt
+    DESCRIPTION "Independent Qt port of the Notepad++ PythonScript plugin by Jiang Liwei"
+    HOMEPAGE_URL "https://github.com/1193561652/PythonScript/tree/qt-port"
+    LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Widgets)
