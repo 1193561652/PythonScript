@@ -7,6 +7,9 @@ as dynamic commands and receive `editor` and `notepad` compatibility objects.
 
 The module is `PythonScript-qt`; legacy ABI exports intentionally register no commands.
 
+The default external runtime is `python` on Windows and `python3` on Unix-like
+systems. The configured executable remains authoritative on every platform.
+
 The state bridge covers text, selection, byte positions, lines, basic search,
 insert/delete, and deferred `notepad.open/new/save` requests. The external runtime
 keeps the plugin cross-platform but is not the original embedded Python 2 runtime.
