@@ -20,6 +20,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -196,6 +197,7 @@ public:
 
     const NppPluginHostInfo* host = nullptr;
     ConsoleWriter writer;
+    ConsoleControl consoleControl;
     QHash<QByteArray, const ScintillaApiMethod*> methods;
     QVector<Callback> callbacks;
     PyObject* mainDictionary = nullptr;
@@ -257,6 +259,16 @@ public:
             return nullptr;
         if (active && active->writer)
             active->writer(pythonText(value));
+        Py_RETURN_NONE;
+    }
+
+    static PyObject* controlConsole(PyObject*, PyObject* args)
+    {
+        const char* operation = nullptr;
+        if (!PyArg_ParseTuple(args, "s", &operation))
+            return nullptr;
+        if (active && active->consoleControl)
+            active->consoleControl(QString::fromUtf8(operation));
         Py_RETURN_NONE;
     }
 
@@ -337,6 +349,9 @@ public:
         const NppPluginHostInfo* host = active->host;
         if (!operation)
             return nullptr;
+#define HOST_HAS(field) \
+        (host->struct_size >= offsetof(NppPluginHostInfo, field) \
+             + sizeof(host->field) && host->field)
         if (std::strcmp(operation, "getCurrentFilename") == 0) {
             if (!host->get_current_file_path)
                 return PyUnicode_FromString("");
@@ -377,12 +392,38 @@ public:
                 && host->open_file(host->host_context, path.constData()));
         }
         if (std::strcmp(operation, "new") == 0) {
-            return PyBool_FromLong(host->create_document
-                && host->create_document(host->host_context, nullptr, 0));
+            const bool created = host->create_document
+                && host->create_document(host->host_context, nullptr, 0);
+            if (!created || PyTuple_Size(args) < 2)
+                return PyBool_FromLong(created);
+            const QByteArray path = objectBytes(PyTuple_GetItem(args, 1));
+            return PyBool_FromLong(HOST_HAS(save_file_as)
+                && host->save_file_as(host->host_context, path.constData(), 0));
         }
         if (std::strcmp(operation, "save") == 0) {
             return PyBool_FromLong(host->save_current_file
                 && host->save_current_file(host->host_context));
+        }
+        if ((std::strcmp(operation, "saveAs") == 0
+             || std::strcmp(operation, "saveAsCopy") == 0)
+            && PyTuple_Size(args) >= 2) {
+            const QByteArray path = objectBytes(PyTuple_GetItem(args, 1));
+            return PyBool_FromLong(HOST_HAS(save_file_as)
+                && host->save_file_as(host->host_context, path.constData(),
+                    std::strcmp(operation, "saveAsCopy") == 0));
+        }
+        if ((std::strcmp(operation, "saveSession") == 0
+             || std::strcmp(operation, "saveCurrentSession") == 0)
+            && PyTuple_Size(args) >= 2) {
+            const QByteArray path = objectBytes(PyTuple_GetItem(args, 1));
+            return PyBool_FromLong(HOST_HAS(save_session)
+                && host->save_session(host->host_context, path.constData()));
+        }
+        if (std::strcmp(operation, "loadSession") == 0
+            && PyTuple_Size(args) >= 2) {
+            const QByteArray path = objectBytes(PyTuple_GetItem(args, 1));
+            return PyBool_FromLong(HOST_HAS(load_session)
+                && host->load_session(host->host_context, path.constData()));
         }
         if (std::strcmp(operation, "menuCommand") == 0
             && PyTuple_Size(args) >= 2) {
@@ -391,11 +432,138 @@ public:
             return PyBool_FromLong(host->execute_menu_command
                 && host->execute_menu_command(host->host_context, command));
         }
+        const struct FileCommand { const char* operation; int command; } fileCommands[] = {
+            {"close", 41003}, {"closeAll", 41004},
+            {"closeAllButCurrent", 41005}, {"saveAllFiles", 41007},
+            {"reloadCurrentDocument", 41014},
+        };
+        for (const FileCommand& item : fileCommands) {
+            if (std::strcmp(operation, item.operation) == 0)
+                return PyBool_FromLong(host->execute_menu_command
+                    && host->execute_menu_command(host->host_context, item.command));
+        }
+        if ((std::strcmp(operation, "activateFile") == 0
+             || std::strcmp(operation, "reloadFile") == 0
+             || std::strcmp(operation, "saveFile") == 0)
+            && PyTuple_Size(args) >= 2) {
+            const QByteArray path = objectBytes(PyTuple_GetItem(args, 1));
+            const bool activated = host->open_file
+                && host->open_file(host->host_context, path.constData());
+            if (!activated || std::strcmp(operation, "activateFile") == 0)
+                return PyBool_FromLong(activated);
+            const int command = std::strcmp(operation, "reloadFile") == 0
+                ? 41014 : 41006;
+            return PyBool_FromLong(host->execute_menu_command
+                && host->execute_menu_command(host->host_context, command));
+        }
         if (std::strcmp(operation, "setStatusBar") == 0
             && PyTuple_Size(args) >= 3) {
             const QByteArray text = objectBytes(PyTuple_GetItem(args, 2));
-            if (host->set_status_text)
+            const int section = static_cast<int>(
+                PyLong_AsLong(PyTuple_GetItem(args, 1)));
+            if (HOST_HAS(set_status_bar_text))
+                host->set_status_bar_text(host->host_context, section,
+                                          text.constData());
+            else if (host->set_status_text)
                 host->set_status_text(host->host_context, text.constData());
+            Py_RETURN_NONE;
+        }
+        if (std::strcmp(operation, "getCurrentDocIndex") == 0
+            && PyTuple_Size(args) >= 2) {
+            const int view = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(args, 1)));
+            return PyLong_FromLong(HOST_HAS(get_current_document_index)
+                ? host->get_current_document_index(host->host_context, view) : -1);
+        }
+        if (std::strcmp(operation, "activateIndex") == 0
+            && PyTuple_Size(args) >= 3) {
+            const int view = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(args, 1)));
+            const int index = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(args, 2)));
+            return PyBool_FromLong(HOST_HAS(activate_document)
+                && host->activate_document(host->host_context, view, index));
+        }
+        if (std::strcmp(operation, "activateBufferID") == 0
+            && PyTuple_Size(args) >= 2) {
+            const uint64_t id = PyLong_AsUnsignedLongLong(PyTuple_GetItem(args, 1));
+            const int packed = HOST_HAS(get_buffer_position)
+                ? host->get_buffer_position(host->host_context, id, active->currentView(-1))
+                : -1;
+            return PyBool_FromLong(packed >= 0 && HOST_HAS(activate_document)
+                && host->activate_document(host->host_context,
+                    (packed >> 30) & 1, packed & 0x3fffffff));
+        }
+        if (std::strcmp(operation, "getFiles") == 0) {
+            PyObject* result = PyList_New(0);
+            if (!HOST_HAS(get_open_file_count) || !HOST_HAS(get_buffer_at))
+                return result;
+            for (int view = 0; view < 2; ++view) {
+                const int count = host->get_open_file_count(
+                    host->host_context, view + 1);
+                for (int index = 0; index < count; ++index) {
+                    const uint64_t id = host->get_buffer_at(
+                        host->host_context, view, index);
+                    QByteArray path;
+                    if (id && host->get_buffer_file_path) {
+                        const size_t size = host->get_buffer_file_path(
+                            host->host_context, id, nullptr, 0);
+                        path.resize(static_cast<int>(size) + 1);
+                        host->get_buffer_file_path(host->host_context, id,
+                                                   path.data(), path.size());
+                    }
+                    PyObject* tuple = Py_BuildValue("(sKii)", path.constData(),
+                        static_cast<unsigned long long>(id), index, view);
+                    PyList_Append(result, tuple);
+                    Py_DECREF(tuple);
+                }
+            }
+            return result;
+        }
+        if (std::strcmp(operation, "getCurrentLine") == 0)
+            return PyLong_FromLong(HOST_HAS(get_current_line)
+                ? host->get_current_line(host->host_context) : -1);
+        if (std::strcmp(operation, "getLangType") == 0
+            || std::strcmp(operation, "getCurrentLang") == 0)
+            return PyLong_FromLong(HOST_HAS(get_current_language)
+                ? host->get_current_language(host->host_context) : 0);
+        if (std::strcmp(operation, "setLangType") == 0
+            && PyTuple_Size(args) >= 2) {
+            const int language = static_cast<int>(
+                PyLong_AsLong(PyTuple_GetItem(args, 1)));
+            return PyBool_FromLong(HOST_HAS(set_current_language)
+                && host->set_current_language(host->host_context, language));
+        }
+        if ((std::strcmp(operation, "getEncoding") == 0
+             || std::strcmp(operation, "getBufferEncoding") == 0)) {
+            const uint64_t id = PyTuple_Size(args) >= 2
+                ? PyLong_AsUnsignedLongLong(PyTuple_GetItem(args, 1))
+                : (host->get_current_buffer_id
+                    ? host->get_current_buffer_id(host->host_context) : 0);
+            return PyLong_FromLong(HOST_HAS(get_buffer_encoding)
+                ? host->get_buffer_encoding(host->host_context, id) : -1);
+        }
+        if ((std::strcmp(operation, "setEncoding") == 0
+             || std::strcmp(operation, "setBufferEncoding") == 0)
+            && PyTuple_Size(args) >= 2) {
+            const int encoding = static_cast<int>(
+                PyLong_AsLong(PyTuple_GetItem(args, 1)));
+            const uint64_t id = PyTuple_Size(args) >= 3
+                ? PyLong_AsUnsignedLongLong(PyTuple_GetItem(args, 2))
+                : (host->get_current_buffer_id
+                    ? host->get_current_buffer_id(host->host_context) : 0);
+            return PyBool_FromLong(HOST_HAS(set_buffer_encoding)
+                && host->set_buffer_encoding(host->host_context, id, encoding));
+        }
+        if (std::strcmp(operation, "getNppDir") == 0)
+            return PyUnicode_FromString(
+                QCoreApplication::applicationDirPath().toUtf8().constData());
+        if (std::strcmp(operation, "getCommandLine") == 0)
+            return PyUnicode_FromString(
+                QCoreApplication::arguments().join(QLatin1Char(' ')).toUtf8().constData());
+        if (std::strcmp(operation, "getPluginVersion") == 0)
+            return PyUnicode_FromString("2.0.0-qt");
+        if (std::strcmp(operation, "outputDebugString") == 0
+            && PyTuple_Size(args) >= 2) {
+            if (active->writer)
+                active->writer(pythonText(PyTuple_GetItem(args, 1)));
             Py_RETURN_NONE;
         }
         if (std::strcmp(operation, "getBufferFilename") == 0
@@ -433,6 +601,7 @@ public:
         }
         PyErr_Format(PyExc_NotImplementedError,
                      "notepad.%s is not available through host ABI v1", operation);
+#undef HOST_HAS
         return nullptr;
     }
 
@@ -686,6 +855,8 @@ public:
             "_npp_has_method", &Private::hasMethod, METH_VARARGS, nullptr};
         static PyMethodDef consoleDefinition = {
             "_npp_console_write", &Private::consoleWrite, METH_VARARGS, nullptr};
+        static PyMethodDef consoleControlDefinition = {
+            "_npp_console_control", &Private::controlConsole, METH_VARARGS, nullptr};
         static PyMethodDef callbackDefinition = {
             "_npp_register_callback", &Private::registerCallback, METH_VARARGS, nullptr};
         static PyMethodDef clearDefinition = {
@@ -697,6 +868,7 @@ public:
             {"_npp_dispatch", &dispatchDefinition},
             {"_npp_has_method", &hasDefinition},
             {"_npp_console_write", &consoleDefinition},
+            {"_npp_console_control", &consoleControlDefinition},
             {"_npp_register_callback", &callbackDefinition},
             {"_npp_clear_callbacks", &clearDefinition},
             {"_npp_notepad_dispatch", &notepadDefinition},
@@ -826,23 +998,36 @@ class _ScintillaEditor:
                                      startPosition, endPosition, maxCount)
 
 class _Notepad:
-    pass
+    def callback(self, callable, events):
+        return _npp_register_callback(-2, callable, events, False)
+    def clearCallbacks(self, callable=None, events=None):
+        if events is None and isinstance(callable, (list, tuple)):
+            callable, events = None, callable
+        return _npp_clear_callbacks(-2, callable, events)
 
 def _notepad_method(name):
     return lambda self, *args: _npp_notepad_dispatch(name, *args)
 
 for _name in ('getCurrentFilename', 'getCurrentBufferID', 'getCurrentView',
               'getPluginConfigDir', 'getPluginHomePath', 'getVersion', 'open',
-              'new', 'save', 'menuCommand', 'setStatusBar', 'getBufferFilename',
-              'messageBox', 'prompt'):
+              'new', 'save', 'saveAs', 'saveAsCopy', 'saveSession',
+              'saveCurrentSession', 'loadSession', 'menuCommand', 'setStatusBar',
+              'close', 'closeAll', 'closeAllButCurrent', 'saveAllFiles',
+              'reloadCurrentDocument', 'activateFile', 'reloadFile', 'saveFile',
+              'getBufferFilename', 'getCurrentDocIndex', 'activateIndex',
+              'activateBufferID', 'getFiles', 'getCurrentLine', 'getLangType',
+              'getCurrentLang', 'setLangType', 'getEncoding',
+              'getBufferEncoding', 'setEncoding', 'setBufferEncoding',
+              'getNppDir', 'getCommandLine', 'getPluginVersion',
+              'outputDebugString', 'messageBox', 'prompt'):
     setattr(_Notepad, _name, _notepad_method(_name))
 
 class _Console:
     def write(self, value): _npp_console_write(value)
     def flush(self): pass
-    def show(self): pass
-    def hide(self): pass
-    def clear(self): pass
+    def show(self): _npp_console_control('show')
+    def hide(self): _npp_console_control('hide')
+    def clear(self): _npp_console_control('clear')
 
 editor = _ScintillaEditor(-1)
 editor1 = _ScintillaEditor(0)
@@ -851,6 +1036,28 @@ notepad = _Notepad()
 console = _Console()
 Npp = types.ModuleType('Npp')
 for _name in ('editor', 'editor1', 'editor2', 'notepad', 'console'):
+    setattr(Npp, _name, globals()[_name])
+NOTIFICATION = types.SimpleNamespace(
+    READY=1001, FILEBEFORECLOSE=1003, FILEOPENED=1004, FILECLOSED=1005,
+    FILEBEFOREOPEN=1006, FILEBEFORESAVE=1007, FILESAVED=1008,
+    SHUTDOWN=1009, BUFFERACTIVATED=1010, LANGCHANGED=1011,
+    FILEBEFORELOAD=1014, FILELOADFAILED=1015, DARKMODECHANGED=1027)
+LANGTYPE = types.SimpleNamespace(TXT=0, PHP=1, C=2, CPP=3, CS=4, JAVA=6,
+                                HTML=8, XML=9, JAVASCRIPT=19, PYTHON=22,
+                                JSON=57)
+BUFFERENCODING = types.SimpleNamespace(ANSI=0, UTF8=1, UCS2BE=2, UCS2LE=3,
+                                       UTF8WITHOUTBOM=4)
+STATUSBARSECTION = types.SimpleNamespace(DOCTYPE=0, DOCSIZE=1, CURPOS=2,
+                                         EOFFORMAT=3, UNICODETYPE=4,
+                                         TYPINGMODE=5)
+MENUCOMMAND = types.SimpleNamespace(
+    FILE_NEW=41001, FILE_OPEN=41002, FILE_CLOSE=41003, FILE_CLOSEALL=41004,
+    FILE_CLOSEALL_BUT_CURRENT=41005, FILE_SAVE=41006, FILE_SAVEALL=41007,
+    FILE_SAVEAS=41008, FILE_CLOSEALL_TOLEFT=41009, FILE_PRINT=41010,
+    FILE_EXIT=41011, FILE_LOADSESSION=41012, FILE_SAVESESSION=41013,
+    FILE_RELOAD=41014, FILE_SAVECOPYAS=41015, FILE_CLOSEALL_TORIGHT=41018)
+for _name in ('NOTIFICATION', 'LANGTYPE', 'BUFFERENCODING', 'STATUSBARSECTION',
+              'MENUCOMMAND'):
     setattr(Npp, _name, globals()[_name])
 sys.modules['Npp'] = Npp
 sys.stdout = console
@@ -920,6 +1127,7 @@ bool EmbeddedPythonEngine::initialize(const NppPluginHostInfo* host,
                                       const QString& pluginHome,
                                       const QString& configDirectory,
                                       ConsoleWriter writer,
+                                      ConsoleControl consoleControl,
                                       QString* errorMessage)
 {
     if (_private->initialized)
@@ -931,6 +1139,7 @@ bool EmbeddedPythonEngine::initialize(const NppPluginHostInfo* host,
     }
     _private->host = host;
     _private->writer = std::move(writer);
+    _private->consoleControl = std::move(consoleControl);
     for (const ScintillaApiMethod& method : scintillaApiMethods)
         _private->methods.insert(method.name, &method);
     _private->ownsInterpreter = !Py_IsInitialized();
@@ -1008,35 +1217,57 @@ void EmbeddedPythonEngine::notify(const NppPluginNotification& notification)
 {
     if (!_private->initialized)
         return;
-    int event = 0;
+    int editorEvent = 0;
     if (notification.code == NPP_PLUGIN_NOTIFICATION_TEXT_MODIFIED)
-        event = 2008; // SCN_MODIFIED
+        editorEvent = 2008; // SCN_MODIFIED
     else if (notification.code == NPP_PLUGIN_NOTIFICATION_UPDATE_UI)
-        event = 2007; // SCN_UPDATEUI
-    if (!event)
+        editorEvent = 2007; // SCN_UPDATEUI
+    static const int notepadEvents[] = {
+        0, 1001, 1009, 1014, 1006, 1004, 1015, 1003,
+        1005, 1007, 1008, 1010, 1011, 0, 0, 1027};
+    const int notepadEvent = notification.code < sizeof(notepadEvents) / sizeof(int)
+        ? notepadEvents[notification.code] : 0;
+    if (!editorEvent && !notepadEvent)
         return;
-    PyObject* arguments = PyModule_New("ScintillaNotification");
-    const auto setAttribute = [arguments](const char* name, PyObject* value) {
+    PyObject* editorArguments = editorEvent
+        ? PyModule_New("ScintillaNotification") : nullptr;
+    const auto setAttribute = [editorArguments](const char* name, PyObject* value) {
         if (!value)
             return;
-        PyObject_SetAttrString(arguments, name, value);
+        PyObject_SetAttrString(editorArguments, name, value);
         Py_DECREF(value);
     };
-    setAttribute("code", PyLong_FromLong(event));
-    setAttribute("position", PyLong_FromLongLong(notification.position));
-    setAttribute("length", PyLong_FromLongLong(notification.length));
-    setAttribute("modificationType",
-                 PyLong_FromUnsignedLong(notification.modification_type));
-    setAttribute("updated", PyLong_FromUnsignedLong(notification.updated));
-    if (notification.text_utf8)
-        setAttribute("text", PyUnicode_FromString(notification.text_utf8));
+    if (editorArguments) {
+        setAttribute("code", PyLong_FromLong(editorEvent));
+        setAttribute("position", PyLong_FromLongLong(notification.position));
+        setAttribute("length", PyLong_FromLongLong(notification.length));
+        setAttribute("modificationType",
+                     PyLong_FromUnsignedLong(notification.modification_type));
+        setAttribute("updated", PyLong_FromUnsignedLong(notification.updated));
+        if (notification.text_utf8)
+            setAttribute("text", PyUnicode_FromString(notification.text_utf8));
+    }
+    PyObject* notepadArguments = nullptr;
+    if (notepadEvent) {
+        notepadArguments = PyDict_New();
+        PyObject* code = PyLong_FromLong(notepadEvent);
+        PyObject* buffer = PyLong_FromUnsignedLongLong(notification.buffer_id);
+        PyDict_SetItemString(notepadArguments, "code", code);
+        PyDict_SetItemString(notepadArguments, "bufferID", buffer);
+        Py_DECREF(code);
+        Py_DECREF(buffer);
+    }
     QVector<Private::Callback> callbacks = _private->callbacks;
     for (Private::Callback& callback : callbacks)
         Py_INCREF(callback.callable);
     for (const Private::Callback& callback : callbacks) {
-        if (!callback.events.contains(event))
+        const bool isNotepad = callback.view == -2;
+        const int event = isNotepad ? notepadEvent : editorEvent;
+        PyObject* arguments = isNotepad ? notepadArguments : editorArguments;
+        if (!event || !arguments || !callback.events.contains(event))
             continue;
-        if (callback.view >= 0 && callback.view != notification.source_view)
+        if (!isNotepad && callback.view >= 0
+            && callback.view != notification.source_view)
             continue;
         PyObject* result = PyObject_CallFunctionObjArgs(
             callback.callable, arguments, nullptr);
@@ -1050,7 +1281,8 @@ void EmbeddedPythonEngine::notify(const NppPluginNotification& notification)
     }
     for (Private::Callback& callback : callbacks)
         Py_DECREF(callback.callable);
-    Py_DECREF(arguments);
+    Py_XDECREF(editorArguments);
+    Py_XDECREF(notepadArguments);
 }
 
 void EmbeddedPythonEngine::shutdown()

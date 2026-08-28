@@ -23,14 +23,18 @@ from `PythonScript/src/Scintilla.iface`; strings, colours, cells, text ranges, s
 text, search ranges, and string results have portable adapters. `formatRange` is the
 sole deliberate exception because its contract contains native printer/drawing handles.
 
-The callback API is available, but the current host ABI can forward only modified and
-update-UI notifications. Expanding the notification payload belongs in the shared host
-ABI rather than in platform-specific plugin code.
+Editor callbacks cover modified and update-UI notifications. `notepad.callback()` uses
+the original `NOTIFICATION` values for ready/shutdown, the file lifecycle, buffer and
+language changes, and dark-mode changes; callback dictionaries include `code` and
+`bufferID` where applicable.
 
-The `notepad` object currently implements the operations exposed by host ABI v1:
-current file/buffer/view queries, paths/version, open/new/save, menu commands, status
-text, buffer filenames, message boxes, and prompts. Other original Notepad++ commands
-raise `NotImplementedError` until the host ABI provides them.
+The portable `notepad` surface now covers current file/buffer/view queries, open/new,
+save/save-as/save-copy, close/reload/save-all, session load/save, buffer enumeration and
+activation, language and encoding access, menu command IDs, section-aware status text,
+paths/version, message boxes, prompts, and console control. The shared ABI was extended
+at the tail of its v1 structure, so existing v1 plugins remain binary compatible.
+Window handles, raw Win32 messages, native menu handles, and hidden Scintilla HWND
+creation remain intentionally outside the cross-platform API.
 
 ## Build and test
 

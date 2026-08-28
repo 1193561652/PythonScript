@@ -286,7 +286,18 @@ NPP_PLUGIN_EXPORT int NPP_PLUGIN_CALL nppSetInfo(const NppPluginHostInfo* value)
         QDir(configPath).filePath(QStringLiteral("PythonScript/scripts"))).toString();
     engine = std::make_unique<PythonScriptQt::EmbeddedPythonEngine>();
     QString error;
-    if (!engine->initialize(host, pluginHomePath, configPath, appendConsole, &error)) {
+    if (!engine->initialize(host, pluginHomePath, configPath, appendConsole,
+            [](const QString& operation) {
+                createConsole();
+                if (!console)
+                    return;
+                if (operation == QStringLiteral("show") && dock)
+                    dock->show();
+                else if (operation == QStringLiteral("hide") && dock)
+                    dock->hide();
+                else if (operation == QStringLiteral("clear"))
+                    console->clear();
+            }, &error)) {
         if (host->log) {
             const QByteArray encoded = error.toUtf8();
             host->log(host->host_context, NPP_PLUGIN_LOG_ERROR, encoded.constData());
@@ -312,6 +323,7 @@ nppBeNotified(const NppPluginNotification* notification)
     if (!notification || !engine)
         return;
     if (notification->code == NPP_PLUGIN_NOTIFICATION_SHUTDOWN) {
+        engine->notify(*notification);
         engine->shutdown();
         engine.reset();
         return;

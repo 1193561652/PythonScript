@@ -14,6 +14,7 @@ class EmbeddedPythonEngine
 {
 public:
     using ConsoleWriter = std::function<void(const QString&)>;
+    using ConsoleControl = std::function<void(const QString&)>;
 
     EmbeddedPythonEngine();
     ~EmbeddedPythonEngine();
@@ -22,6 +23,7 @@ public:
                     const QString& pluginHome,
                     const QString& configDirectory,
                     ConsoleWriter writer,
+                    ConsoleControl consoleControl = {},
                     QString* errorMessage = nullptr);
     bool executeFile(const QString& path, QString* errorMessage = nullptr);
     void requestStop();

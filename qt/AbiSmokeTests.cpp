@@ -32,6 +32,9 @@ struct HostState {
     int currentView = 0;
     int targetStart[2]{};
     int targetEnd[2]{};
+    int language = 22;
+    int encoding = 4;
+    bool notepadCallbackCalled = false;
 };
 
 void require(bool value, const char* message)
@@ -129,6 +132,45 @@ intptr_t NPP_PLUGIN_CALL sendScintilla(void* context, int32_t view,
     }
 }
 
+uint64_t NPP_PLUGIN_CALL currentBuffer(void*) { return 41; }
+uint64_t NPP_PLUGIN_CALL bufferAt(void*, int32_t view, int32_t index)
+{
+    return index == 0 ? static_cast<uint64_t>(41 + view) : 0;
+}
+int32_t NPP_PLUGIN_CALL openFileCount(void*, int32_t scope)
+{
+    return scope == 0 ? 2 : 1;
+}
+size_t NPP_PLUGIN_CALL bufferPath(
+    void*, uint64_t id, char* output, size_t capacity)
+{
+    const QByteArray path = id == 41 ? QByteArray("first.txt") : QByteArray("second.txt");
+    if (output && capacity) {
+        const size_t count = std::min(capacity - 1, static_cast<size_t>(path.size()));
+        std::memcpy(output, path.constData(), count);
+        output[count] = '\0';
+    }
+    return static_cast<size_t>(path.size());
+}
+int32_t NPP_PLUGIN_CALL getLanguage(void* context)
+{
+    return static_cast<HostState*>(context)->language;
+}
+int NPP_PLUGIN_CALL setLanguage(void* context, int32_t language)
+{
+    static_cast<HostState*>(context)->language = language;
+    return 1;
+}
+int32_t NPP_PLUGIN_CALL getEncoding(void* context, uint64_t)
+{
+    return static_cast<HostState*>(context)->encoding;
+}
+int NPP_PLUGIN_CALL setEncoding(void* context, uint64_t, int32_t encoding)
+{
+    static_cast<HostState*>(context)->encoding = encoding;
+    return 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -151,8 +193,9 @@ int main(int argc, char** argv)
     require(QDir().mkpath(scriptDirectory), "script directory");
     QFile script(QDir(scriptDirectory).filePath(QStringLiteral("test_api.py")));
     require(script.open(QIODevice::WriteOnly | QIODevice::Text), "test script");
-    script.write(R"PY(from Npp import (editor, editor1, editor2, console,
-                 SCINTILLANOTIFICATION, SCINTILLAMESSAGE, FINDOPTION)
+    script.write(R"PY(from Npp import (editor, editor1, editor2, notepad, console,
+                 SCINTILLANOTIFICATION, SCINTILLAMESSAGE, FINDOPTION,
+                 NOTIFICATION, LANGTYPE, BUFFERENCODING)
 
 assert editor.getLength() == 7
 editor.setText('alpha')
@@ -177,6 +220,15 @@ def modified(notification):
     editor2.setText(notification.text)
 
 editor.callback(modified, [SCINTILLANOTIFICATION.MODIFIED])
+assert notepad.getFiles() == [('first.txt', 41, 0, 0), ('second.txt', 42, 0, 1)]
+assert notepad.getLangType() == LANGTYPE.PYTHON
+assert notepad.setLangType(LANGTYPE.JSON)
+assert notepad.getEncoding() == BUFFERENCODING.UTF8WITHOUTBOM
+assert notepad.setEncoding(BUFFERENCODING.UTF8)
+def saved(notification):
+    assert notification['bufferID'] == 41
+    editor2.setText('notepad callback received')
+notepad.callback(saved, [NOTIFICATION.FILESAVED])
 console.write('embedded api smoke passed\n')
 )PY");
     script.close();
@@ -191,7 +243,15 @@ console.write('embedded api smoke passed\n')
     host.plugin_config_path_utf8 = path.constData();
     host.plugin_home_path_utf8 = path.constData();
     host.get_current_view = currentView;
+    host.get_current_buffer_id = currentBuffer;
     host.send_scintilla = sendScintilla;
+    host.get_buffer_file_path = bufferPath;
+    host.get_open_file_count = openFileCount;
+    host.get_buffer_encoding = getEncoding;
+    host.set_buffer_encoding = setEncoding;
+    host.set_current_language = setLanguage;
+    host.get_buffer_at = bufferAt;
+    host.get_current_language = getLanguage;
     require(setInfo(&host), "embedded interpreter initialization");
 
     uint32_t count = 0;
@@ -219,6 +279,16 @@ console.write('embedded api smoke passed\n')
             std::cerr << output->toPlainText().toStdString() << '\n';
     }
     require(state.views[1] == QByteArray("callback received"), "editor callback");
+
+    NppPluginNotification saved{};
+    saved.struct_size = sizeof(saved);
+    saved.code = NPP_PLUGIN_NOTIFICATION_FILE_SAVED;
+    saved.buffer_id = 41;
+    notify(&saved);
+    require(state.views[1] == QByteArray("notepad callback received"),
+            "notepad callback");
+    require(state.language == 57 && state.encoding == 1,
+            "notepad language and encoding API");
 
     NppPluginNotification shutdown{};
     shutdown.struct_size = sizeof(shutdown);
